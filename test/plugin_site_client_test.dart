@@ -163,7 +163,13 @@ void main() {
       headers: {'User-Agent': 'RuleUA/9'},
     );
 
-    expect(adapter.requests.single.headers['User-Agent'], 'RuleUA/9');
-    expect(adapter.requests.single.headers.containsKey('user-agent'), isFalse);
+    // RequestOptions.headers is a case-insensitive map, so the explicit UA
+    // is reachable through any key case and never duplicated on the wire.
+    final requestHeaders = adapter.requests.single.headers;
+    final userAgents = requestHeaders.entries
+        .where((entry) => entry.key.toLowerCase() == 'user-agent')
+        .map((entry) => entry.value)
+        .toList();
+    expect(userAgents, ['RuleUA/9']);
   });
 }

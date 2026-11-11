@@ -1,5 +1,3 @@
-import 'dart:io' show HttpDate;
-
 import 'package:kazumi/utils/http_headers.dart';
 
 /// Per-host browser-session state for plugin site requests.
@@ -110,24 +108,58 @@ class _SessionCookie {
     return _SessionCookie(name, value, expiresAt);
   }
 
-  /// Set-Cookie dates use "Www, DD-Mon-YY HH:MM:SS GMT" with a two-digit
-  /// year; unparseable values become session cookies (no expiry).
+  /// Set-Cookie dates use either "Www, DD-Mon-YY HH:MM:SS GMT" (two-digit
+  /// year, '-' separators — what gate sites issue) or the RFC 1123 form
+  /// "Www, DD Mon YYYY HH:MM:SS GMT". Never throws: unparseable values
+  /// return null and become session cookies.
+  ///
+  /// (dart:io's HttpDate.parse cannot be used here: it rejects the common
+  /// dash format with abbreviated weekday names and throws HttpException.)
   static DateTime? _tryParseDate(String value) {
-    final twoDigitYear = RegExp(r'^(\w{3},\s*\d{1,2}-\w{3}-)(\d{2})(\s+.+)$')
-        .firstMatch(value);
-    if (twoDigitYear != null) {
-      final expanded =
-          '${twoDigitYear[1]}20${twoDigitYear[2]}${twoDigitYear[3]}';
-      try {
-        return HttpDate.parse(expanded);
-      } on FormatException {
-        // Fall through to the plain parse below.
-      }
-    }
-    try {
-      return HttpDate.parse(value);
-    } on FormatException {
+    final match = RegExp(
+      r'^\w{3},\s+(\d{1,2})[- ](\w{3})[- ](\d{2,4})\s+(\d{1,2}):(\d{1,2}):(\d{1,2})',
+      caseSensitive: false,
+    ).firstMatch(value.trim());
+    if (match == null) return null;
+    final day = int.tryParse(match[1]!);
+    final month = _monthNumber(match[2]!);
+    var year = int.tryParse(match[3]!);
+    final hour = int.tryParse(match[4]!);
+    final minute = int.tryParse(match[5]!);
+    final second = int.tryParse(match[6]!);
+    if (day == null ||
+        month == null ||
+        year == null ||
+        hour == null ||
+        minute == null ||
+        second == null) {
       return null;
     }
+    // RFC 6265: two-digit years 0-68 → 20xx, 69-99 → 19xx.
+    if (year < 100) {
+      year += year <= 69 ? 2000 : 1900;
+    }
+    if (day < 1 ||
+        day > 31 ||
+        month < 1 ||
+        month > 12 ||
+        year < 1601 ||
+        hour > 23 ||
+        minute > 59 ||
+        second > 59) {
+      return null;
+    }
+    final date = DateTime.utc(year, month, day, hour, minute, second);
+    if (date.day != day) return null; // day overflowed into the next month
+    return date;
+  }
+
+  static int? _monthNumber(String name) {
+    const months = [
+      'jan', 'feb', 'mar', 'apr', 'may', 'jun',
+      'jul', 'aug', 'sep', 'oct', 'nov', 'dec',
+    ];
+    final index = months.indexOf(name.toLowerCase());
+    return index < 0 ? null : index + 1;
   }
 }
