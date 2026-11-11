@@ -304,6 +304,7 @@ class _DefaultRuleRequestExecutor implements RuleRequestExecutor {
     final verifiedUserAgent = cookieHeader.isNotEmpty
         ? PluginCookieManager.instance.userAgentFor(config.pluginName)
         : null;
+    final ruleUserAgent = config.userAgent.trim();
     // Header names are lowercased so a rule-supplied 'User-Agent' collides
     // with ours instead of being sent as a second, conflicting header.
     final headers = <String, dynamic>{
@@ -313,8 +314,12 @@ class _DefaultRuleRequestExecutor implements RuleRequestExecutor {
         entry.key.toLowerCase(): entry.value,
       // Clearance cookies are bound to the User-Agent they were issued to,
       // so the verified UA overrides the rule's own; sending a different one
-      // would make the site serve the challenge page again.
-      if (verifiedUserAgent != null) 'user-agent': verifiedUserAgent,
+      // would make the site serve the challenge page again. Otherwise the
+      // rule's UA (if configured) wins over the client's per-host default.
+      if (verifiedUserAgent != null)
+        'user-agent': verifiedUserAgent
+      else if (ruleUserAgent.isNotEmpty)
+        'user-agent': ruleUserAgent,
     };
     if (request.method == 'POST') {
       switch (request.bodyType) {

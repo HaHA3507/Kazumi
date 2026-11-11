@@ -58,6 +58,10 @@ class MediaRuleExecutionConfig {
   final String homeResultXPath;
   final String? homeCoverXPath;
 
+  /// Rule-configured User-Agent applied to search/chapter requests ('' →
+  /// the client's default per-host browser UA).
+  final String userAgent;
+
   const MediaRuleExecutionConfig({
     required this.ruleName,
     required this.baseUrl,
@@ -88,6 +92,7 @@ class MediaRuleExecutionConfig {
     this.homeNameXPath = '',
     this.homeResultXPath = '',
     this.homeCoverXPath,
+    this.userAgent = '',
   });
 
   /// Whether the rule carries a usable home-recommendation configuration.
@@ -189,6 +194,7 @@ class MediaRuleExecutionConfig {
       homeNameXPath: home?.itemXPath?.titleXPath ?? '',
       homeResultXPath: home?.itemXPath?.detailUrlXPath ?? '',
       homeCoverXPath: home?.itemXPath?.coverXPath,
+      userAgent: rule.userAgent ?? rule.player?.userAgent ?? '',
     );
   }
 
@@ -210,6 +216,7 @@ class MediaRuleExecutionConfig {
       searchApiConfig: searchApiConfig,
       chapterApiConfig: chapterApiConfig,
       antiCrawlerConfig: antiCrawlerConfig,
+      userAgent: userAgent,
     );
   }
 }

@@ -126,6 +126,7 @@ class MediaRuleEngine {
       searchApiConfig: ApiSearchConfig(),
       chapterApiConfig: ApiChapterConfig(),
       antiCrawlerConfig: config.antiCrawlerConfig,
+      userAgent: config.userAgent,
     );
 
     final trace = await _legacy.search(

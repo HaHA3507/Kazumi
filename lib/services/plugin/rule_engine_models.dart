@@ -50,8 +50,10 @@ class ChapterErrorException implements Exception {
 
 /// Immutable runtime snapshot built from a plugin rule.
 ///
-/// Playback-only headers such as the rule's User-Agent and Referer are
-/// deliberately excluded. API requests can provide their own static headers.
+/// The rule's User-Agent is carried along so search and chapter requests can
+/// present it to sites that gate non-browser UAs; playback-only headers such
+/// as the rule's Referer stay excluded. API requests can provide their own
+/// static headers.
 class RuleExecutionConfig {
   const RuleExecutionConfig({
     required this.pluginName,
@@ -68,6 +70,7 @@ class RuleExecutionConfig {
     required this.searchApiConfig,
     required this.chapterApiConfig,
     required this.antiCrawlerConfig,
+    this.userAgent = '',
   });
 
   final String pluginName;
@@ -84,6 +87,11 @@ class RuleExecutionConfig {
   final ApiSearchConfig searchApiConfig;
   final ApiChapterConfig chapterApiConfig;
   final AntiCrawlerConfig antiCrawlerConfig;
+
+  /// Rule-configured User-Agent applied to search and chapter requests
+  /// ('' → the client's default per-host browser UA). A User-Agent captured
+  /// during captcha verification always takes precedence over this.
+  final String userAgent;
 }
 
 class PreparedRuleRequest {
