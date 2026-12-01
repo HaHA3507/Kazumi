@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
 import 'package:kazumi/services/logging/logger.dart';
 import 'package:kazumi/webview/captcha/captcha_webview_controller.dart';
 import 'package:flutter_inappwebview_platform_interface/flutter_inappwebview_platform_interface.dart';
@@ -8,9 +9,13 @@ import 'package:kazumi/utils/http_headers.dart';
 class CaptchaWebviewInAppWebviewImpl
     extends CaptchaWebviewController<PlatformInAppWebViewController> {
   PlatformHeadlessInAppWebView? _headlessWebView;
+  PlatformInAppWebViewWidget? _interactiveWidget;
   bool _handlersRegistered = false;
   String _currentCaptchaImageXpath = '';
   String _currentInputXpath = '';
+
+  @override
+  bool get supportsInteractiveVerification => true;
 
   @override
   Future<void> init() async {
@@ -304,6 +309,68 @@ if (!_checkForCaptcha()) {
     await webviewController?.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
   }
 
+  /// 内置 Cloudflare 挑战检测脚本（类型4未配置 captchaScript 时使用）。
+  ///
+  /// 每次页面加载（AT_DOCUMENT_END 注入）都运行：挑战已清除（标题不再是
+  /// "Just a moment" 且无 _cf_chl_opt）即调用 done()；否则轮询等待——
+  /// 覆盖 CF 自动放行与用户点击复选框两条路径。
+  static const String _builtinChallengeClearedScript = '''
+(function() {
+  function c() {
+    return document.title.indexOf('Just a moment') === -1
+      && !window._cf_chl_opt
+      && !document.querySelector('#challenge-error-text');
+  }
+  if (c()) { window.KazumiCaptcha.done(); return; }
+  var n = 0;
+  var t = setInterval(function() {
+    n++;
+    if (c()) { clearInterval(t); window.KazumiCaptcha.done(); }
+    else if (n > 1200) { clearInterval(t); window.KazumiCaptcha.fail('timeout'); }
+  }, 500);
+})();
+''';
+
+  @override
+  Future<bool> prepareInteractive(String url, String script) async {
+    final headless = _headlessWebView;
+    if (headless == null || !headless.isRunning()) {
+      logEventController.add(
+          '[Captcha WebView] Interactive prepare rejected: not initialized');
+      return false;
+    }
+    _interactiveWidget?.dispose();
+    _interactiveWidget = null;
+    _currentCaptchaImageXpath = '';
+    _currentInputXpath = '';
+    captchaWasFound = false;
+    buttonWasClicked = false;
+    _registerHandlers();
+    await _addCustomScriptUserScript(
+      script.trim().isEmpty ? _builtinChallengeClearedScript : script,
+    );
+    try {
+      await PlatformCookieManager(const PlatformCookieManagerCreationParams())
+          .deleteAllCookies();
+      logEventController.add('[Captcha WebView] Cookies cleared before load');
+    } catch (_) {}
+    await webviewController
+        ?.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
+    // The widget takes over the headless WebView's native view; scripts,
+    // JS bridges and the webview channel all survive the handover.
+    _interactiveWidget = PlatformInAppWebViewWidget(
+      PlatformInAppWebViewWidgetCreationParams(headlessWebView: headless),
+    );
+    return true;
+  }
+
+  @override
+  Widget? buildInteractiveWebView(BuildContext context) {
+    final widget = _interactiveWidget;
+    if (widget == null) return null;
+    return widget.build(context);
+  }
+
   Future<void> _addCustomScriptUserScript(String script) async {
     await webviewController?.removeAllUserScripts();
 
@@ -516,6 +583,10 @@ if (!_checkAndClick()) {
     buttonWasClicked = false;
     _handlersRegistered = false;
     try {
+      _interactiveWidget?.dispose();
+    } catch (_) {}
+    _interactiveWidget = null;
+    try {
       PlatformCookieManager(const PlatformCookieManagerCreationParams())
           .deleteAllCookies();
     } catch (_) {}
@@ -525,7 +596,12 @@ if (!_checkAndClick()) {
       initEventController.close();
       logEventController.close();
     } catch (_) {}
-    _headlessWebView?.dispose();
+    // After an interactive takeover the headless channel is already gone on
+    // the native side; the async MissingPluginException from its dispose is
+    // harmless and only logs.
+    try {
+      _headlessWebView?.dispose();
+    } catch (_) {}
     _headlessWebView = null;
     webviewController = null;
   }

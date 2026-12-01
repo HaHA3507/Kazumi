@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
 import 'package:kazumi/webview/captcha/impl/captcha_webview_inappwebview_impl.dart';
 import 'package:kazumi/webview/captcha/impl/captcha_webview_windows_impl.dart';
 import 'package:kazumi/webview/captcha/impl/captcha_webview_linux_impl.dart';
@@ -17,6 +18,12 @@ abstract class CaptchaWebviewController<T> {
   /// action. A later navigation can then confirm success even if no captcha
   /// element disappears in the current DOM.
   bool buttonWasClicked = false;
+
+  /// Whether this platform can present the verification page in a visible
+  /// WebView for human interaction (e.g. Cloudflare Turnstile checkbox).
+  ///
+  /// Unsupported platforms fall back to the headless custom-script flow.
+  bool get supportsInteractiveVerification => false;
 
   final StreamController<String> captchaImageFoundController =
       StreamController<String>.broadcast();
@@ -60,6 +67,22 @@ abstract class CaptchaWebviewController<T> {
   ///
   /// 脚本可调用 window.KazumiCaptcha.log/clicked/done/fail。
   Future<void> loadPageForCustomScript(String url, String script);
+
+  /// 准备交互式验证会话（类型4：手动验证）
+  ///
+  /// 在支持可见 WebView 的平台上：注册验证脚本、清理 Cookie 并加载 [url]，
+  /// 之后调用方通过 [buildInteractiveWebView] 取出可见 WebView 组件嵌入界面，
+  /// 由用户在页面内手动完成验证（如 Cloudflare Turnstile 复选框）。
+  /// [script] 为空时使用内置 Cloudflare 挑战检测脚本。
+  ///
+  /// 必须在 [init] 之后调用；不支持的平台返回 false（调用方回落类型3流程）。
+  Future<bool> prepareInteractive(String url, String script) async => false;
+
+  /// 构建可见验证 WebView 组件；仅在 [prepareInteractive] 成功后可用。
+  ///
+  /// 返回的组件持有 [init] 创建的 WebView（已注册脚本与桥接），嵌入布局后
+  /// 用户即可与其交互。不支持的平台返回 null。
+  Widget? buildInteractiveWebView(BuildContext context) => null;
 
   /// 在 WebView 内通过 JS 模拟输入验证码并模拟点击提交按钮
   ///

@@ -41,9 +41,12 @@ abstract final class _RuleEditorText {
   static const captchaTypeImage = '图片验证码';
   static const captchaTypeAutoClick = '自动点击';
   static const captchaTypeScript = '自定义脚本';
+  static const captchaTypeManual = '手动验证';
   static const captchaTypeImageDesc = '展示验证码图片，由用户手动输入';
   static const captchaTypeAutoClickDesc = '检测到验证按钮后自动模拟点击';
   static const captchaTypeScriptDesc = '加载页面后执行规则内的验证脚本';
+  static const captchaTypeManualDesc =
+      '在可见网页中由用户完成验证（如 Cloudflare 复选框），验证脚本留空时使用内置 Cloudflare 检测';
   static const captchaTypeUnknownDesc = '未知验证类型';
   static const captchaDetectTypeLabel = '验证页检测方式';
   static const captchaDetectTypeDesc = '优先使用该标记判断搜索响应是否为验证页';
@@ -143,9 +146,9 @@ abstract final class _RuleEditorText {
   static const captchaSubmitButtonHelper = '填写提交验证码按钮元素的 XPath。';
   static const verifyButton = '验证按钮（XPath）';
   static const verifyButtonHelper = '填写验证按钮元素的 XPath，检测到后将自动点击。';
-  static const captchaScript = '验证脚本（JavaScript）';
+  static const captchaScript = '验证脚本（JavaScript，可选）';
   static const captchaScriptHelper =
-      '可调用 KazumiCaptcha.log、clicked、done 和 fail。';
+      '可调用 KazumiCaptcha.log、clicked、done 和 fail。手动验证留空时使用内置 Cloudflare 检测。';
 }
 
 class PluginEditorPage extends StatefulWidget {
@@ -702,6 +705,10 @@ class _PluginEditorPageState extends State<PluginEditorPage> {
               value: CaptchaType.customJavaScript,
               label: Text(_RuleEditorText.captchaTypeScript),
             ),
+            ButtonSegment(
+              value: CaptchaType.manualVerification,
+              label: Text(_RuleEditorText.captchaTypeManual),
+            ),
           ],
           onChanged: (value) => setState(() => captchaType = value),
           description: (value) => switch (value) {
@@ -710,6 +717,8 @@ class _PluginEditorPageState extends State<PluginEditorPage> {
               _RuleEditorText.captchaTypeAutoClickDesc,
             CaptchaType.customJavaScript =>
               _RuleEditorText.captchaTypeScriptDesc,
+            CaptchaType.manualVerification =>
+              _RuleEditorText.captchaTypeManualDesc,
             _ => _RuleEditorText.captchaTypeUnknownDesc,
           },
         ),
@@ -763,7 +772,8 @@ class _PluginEditorPageState extends State<PluginEditorPage> {
                   helper: _RuleEditorText.captchaInputHelper,
                 ),
               ],
-              if (captchaType != CaptchaType.customJavaScript)
+              if (captchaType != CaptchaType.customJavaScript &&
+                  captchaType != CaptchaType.manualVerification)
                 EditorTextField(
                   controller: captchaButtonController,
                   label: captchaType == CaptchaType.imageCaptcha
@@ -774,7 +784,8 @@ class _PluginEditorPageState extends State<PluginEditorPage> {
                       ? _RuleEditorText.captchaSubmitButtonHelper
                       : _RuleEditorText.verifyButtonHelper,
                 ),
-              if (captchaType == CaptchaType.customJavaScript)
+              if (captchaType == CaptchaType.customJavaScript ||
+                  captchaType == CaptchaType.manualVerification)
                 EditorTextField(
                   controller: captchaScriptController,
                   label: _RuleEditorText.captchaScript,

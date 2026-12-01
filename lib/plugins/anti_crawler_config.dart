@@ -3,12 +3,15 @@
 /// - [imageCaptcha] (1): WebView 抓取验证码图片，引导用户手动输入后提交
 /// - [autoClickButton] (2): WebView 检测到验证按钮后自动点击，无需用户交互
 /// - [customJavaScript] (3): WebView 执行规则提供的验证脚本
+/// - [manualVerification] (4): 可见 WebView 展示验证页，由用户手动完成
+///   （如 Cloudflare Turnstile 复选框），页面通过后自动收割 Cookie
 ///
 /// 保留整数表示以便继续新增验证方式时向后兼容。
 class CaptchaType {
   static const int imageCaptcha = 1;
   static const int autoClickButton = 2;
   static const int customJavaScript = 3;
+  static const int manualVerification = 4;
 }
 
 /// 反反爬虫验证页检测方式
@@ -45,7 +48,7 @@ class AntiCrawlerConfig {
   ///
   /// - captchaType == 1：提交验证码的按钮，模拟点击提交
   /// - captchaType == 2：目标验证按钮（如"我不是机器人"），检测到后自动点击
-  /// - captchaType == 3：不使用该字段
+  /// - captchaType == 3 / 4：不使用该字段
   String captchaButton;
 
   /// 验证页检测方式，见 [CaptchaDetectType] 中的常量
@@ -56,7 +59,8 @@ class AntiCrawlerConfig {
   /// 根据 [captchaDetectType] 可表示 XPath、普通文本或正则表达式。
   String captchaDetectValue;
 
-  /// 自定义 JS 验证脚本（仅 captchaType == 3 时使用）
+  /// 自定义 JS 验证脚本（captchaType == 3 必填；4 可选，留空时使用内置
+  /// Cloudflare 挑战检测）
   String captchaScript;
 
   AntiCrawlerConfig({

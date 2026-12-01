@@ -184,6 +184,54 @@ void main() {
       expect(rule.antiCrawler!.captchaImage, '//img[@id="captcha"]');
     });
 
+    test('fromPlugin preserves manual verification antiCrawler', () {
+      final plugin = Plugin(
+        api: '8',
+        type: 'anime',
+        name: 'ManualRule',
+        version: '1.0',
+        muliSources: true,
+        useWebview: true,
+        useNativePlayer: true,
+        usePost: false,
+        useLegacyParser: false,
+        adBlocker: false,
+        userAgent: '',
+        baseUrl: '',
+        searchURL: '',
+        searchList: '',
+        searchName: '',
+        searchResult: '',
+        chapterRoads: '',
+        chapterResult: '',
+        referer: '',
+        antiCrawlerConfig: AntiCrawlerConfig(
+          enabled: true,
+          captchaType: CaptchaType.manualVerification,
+          captchaImage: '',
+          captchaInput: '',
+          captchaButton: '',
+          captchaDetectType: CaptchaDetectType.text,
+          captchaDetectValue: 'Just a moment',
+          captchaScript: '',
+        ),
+      );
+
+      final rule = LegacyRuleAdapter.fromPlugin(plugin);
+
+      expect(rule.antiCrawler, isNotNull);
+      expect(rule.antiCrawler!.captchaType, CaptchaType.manualVerification);
+      expect(rule.antiCrawler!.captchaDetectType, CaptchaDetectType.text);
+      expect(rule.antiCrawler!.captchaDetectValue, 'Just a moment');
+
+      // Round-trip back to the legacy plugin keeps type 4 intact.
+      final restored = LegacyRuleAdapter.toPlugin(rule);
+      expect(
+        restored.antiCrawlerConfig.captchaType,
+        CaptchaType.manualVerification,
+      );
+    });
+
     test('fromPlugin maps homeConfig to RuleHome', () {
       final plugin = Plugin(
         api: '8',

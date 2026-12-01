@@ -62,6 +62,10 @@ class SourceCaptchaFlow {
             CaptchaType.customJavaScript ||
             CaptchaType.autoClickButton =>
               _AutomatedVerifyDialog(pluginName: plugin.name),
+            CaptchaType.manualVerification => _ManualVerifyDialog(
+                pluginName: plugin.name,
+                service: service,
+              ),
             _ => _CaptchaDialog(
                 pluginName: plugin.name,
                 captchaImageStream: service.onCaptchaImageUrl,
@@ -86,6 +90,13 @@ class SourceCaptchaFlow {
                 await service.loadForButtonClick(
                   url: searchUrl,
                   buttonXpath: config.captchaButton,
+                  pluginName: plugin.name,
+                  onVerified: verified.complete,
+                );
+              case CaptchaType.manualVerification:
+                await service.loadForInteractive(
+                  url: searchUrl,
+                  script: config.captchaScript,
                   pluginName: plugin.name,
                   onVerified: verified.complete,
                 );
@@ -420,6 +431,86 @@ class _AutomatedVerifyDialog extends StatelessWidget {
               Center(child: LoadingIndicator(size: 72, semanticsLabel: '正在验证')),
         ),
       );
+}
+
+/// 类型4：手动验证弹窗——内嵌可见 WebView，用户在页面内完成验证
+/// （如 Cloudflare 复选框），通过后自动收割 Cookie 并继续。
+///
+/// 平台不支持可见 WebView 时 [CaptchaVerificationService] 已回落类型3，
+/// 此时 [CaptchaVerificationService.interactiveReady] 保持为假，
+/// 本弹窗展示与 [_AutomatedVerifyDialog] 相同的等待态。
+class _ManualVerifyDialog extends StatelessWidget {
+  const _ManualVerifyDialog({
+    required this.pluginName,
+    required this.service,
+  });
+
+  final String pluginName;
+  final CaptchaVerificationService service;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return _VerifyDialogFrame(
+      pluginName: pluginName,
+      title: '完成验证',
+      description: '请在下方页面中完成人机验证（如 Cloudflare 复选框），通过后会自动继续。',
+      actions: [
+        TextButton(
+          style: TextButton.styleFrom(minimumSize: const Size(72, 48)),
+          onPressed: () => KazumiDialog.dismiss(context: context),
+          child: const Text('返回来源'),
+        ),
+      ],
+      child: ValueListenableBuilder<bool>(
+        valueListenable: service.interactiveReady,
+        builder: (context, ready, _) {
+          if (!ready) {
+            return SizedBox(
+              height: 200,
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const LoadingIndicator(size: 40, semanticsLabel: '正在打开验证页面'),
+                    const SizedBox(height: 12),
+                    Text(
+                      '正在打开验证页面…',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+          final webView = service.buildInteractiveWebView(context);
+          if (webView == null) {
+            return SizedBox(
+              height: 200,
+              child: Center(
+                child: Text(
+                  '当前平台不支持手动验证',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            );
+          }
+          return SizedBox(
+            height: 420,
+            width: double.infinity,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: webView,
+            ),
+          );
+        },
+      ),
+    );
+  }
 }
 
 class _VerificationCompleteDialog extends StatefulWidget {

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
 import 'package:kazumi/services/plugin/plugin_cookie_manager.dart';
 import 'package:kazumi/services/logging/logger.dart';
 import 'package:kazumi/utils/async_single_flight.dart';
@@ -16,12 +17,20 @@ import 'package:kazumi/webview/captcha/captcha_webview_controller.dart';
 ///   检测到按钮后自动点击，按钮消失或页面跳转即视为通过。
 /// - **类型3：自定义 JavaScript 验证**（[loadForCustomScript]）
 ///   注入规则提供的脚本，脚本调用 KazumiCaptcha.done 或返回 true 即通过。
+/// - **类型4：手动验证**（[loadForInteractive]）
+///   可见 WebView 展示验证页（[interactiveReady] 置真后经
+///   [buildInteractiveWebView] 取出组件嵌入 UI），由用户手动完成
+///   （如 Cloudflare Turnstile 复选框）；[script] 为空时使用内置
+///   Cloudflare 检测。不支持可见 WebView 的平台回落类型3。
 ///
 /// 验证通过后统一收尾：收割验证后页面的 HTML，保存 Cookie 与 User-Agent 到
 /// [PluginCookieManager]，再将 HTML 交给 onVerified。UI 能解析该 HTML 时直接
 /// 展示结果，否则回落到重新检索。
 class CaptchaVerificationService {
   CaptchaWebviewController? _controller;
+
+  /// 类型4：可见验证 WebView 就绪标志；UI 据此切换占位与页面。
+  final ValueNotifier<bool> interactiveReady = ValueNotifier<bool>(false);
 
   final StreamController<String?> _captchaImageStreamController =
       StreamController<String?>.broadcast();
@@ -187,6 +196,69 @@ class CaptchaVerificationService {
         '[CaptchaVerificationService] (type3) Page loading for custom script: $url');
   }
 
+  /// 加载 [url] 进入可见 WebView，由用户手动完成验证（类型4）
+  ///
+  /// 支持的平台：[interactiveReady] 置真，UI 经 [buildInteractiveWebView]
+  /// 取出可见 WebView 组件嵌入界面。[script] 为空时使用内置 Cloudflare
+  /// 挑战检测脚本（自动放行与用户点击复选框均覆盖）。
+  ///
+  /// 不支持的平台（Windows/Linux）：回落类型3的离屏自动流程，
+  /// [interactiveReady] 保持为假。
+  Future<void> loadForInteractive({
+    required String url,
+    String? script,
+    required String pluginName,
+    required void Function(String pageHtml) onVerified,
+    void Function()? onFinalizing,
+  }) async {
+    _pageUrl = url;
+    interactiveReady.value = false;
+    await _ensureInitialized();
+    if (_disposed || _controller == null) return;
+
+    final controller = _controller!;
+    if (!controller.supportsInteractiveVerification) {
+      await loadForCustomScript(
+        url: url,
+        script: script ?? '',
+        pluginName: pluginName,
+        onVerified: onVerified,
+      );
+      return;
+    }
+
+    _listenForVerification(
+      pluginName,
+      onVerified,
+      logPrefix: '(interactive) ',
+      onFinalizing: onFinalizing,
+    );
+    final prepared = await controller.prepareInteractive(url, script ?? '');
+    if (_disposed) return;
+    interactiveReady.value = prepared;
+    if (!prepared) {
+      // WebView 未就绪（初始化未完成等）：回落类型3。
+      KazumiLogger().w(
+          '[CaptchaVerificationService] (interactive) prepare failed, falling back to headless flow');
+      await loadForCustomScript(
+        url: url,
+        script: script ?? '',
+        pluginName: pluginName,
+        onVerified: onVerified,
+      );
+      return;
+    }
+    KazumiLogger().i(
+        '[CaptchaVerificationService] (interactive) Page loading in visible webview: $url');
+  }
+
+  /// 构建可见验证 WebView 组件（类型4）；未就绪或平台不支持返回 null。
+  Widget? buildInteractiveWebView(BuildContext context) {
+    final controller = _controller;
+    if (controller == null) return null;
+    return controller.buildInteractiveWebView(context);
+  }
+
   /// 用户取消验证：认领结果提交权并保存已有 Cookie。
   ///
   /// 认领必须发生在任何 await 之前，这样即使验证恰好在此刻通过，
@@ -275,6 +347,7 @@ class CaptchaVerificationService {
     if (!_captchaImageStreamController.isClosed) {
       _captchaImageStreamController.close();
     }
+    interactiveReady.value = false;
     _controller?.dispose();
     _controller = null;
     _isInitialized = false;
