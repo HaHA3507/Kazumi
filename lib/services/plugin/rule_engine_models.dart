@@ -112,8 +112,10 @@ class PreparedRuleRequest {
   final String bodyType;
   final Object? body;
 
-  /// Whether stored plugin cookies are attached to the request. Historically
-  /// only search and API requests send cookies; XPath chapter requests do not.
+  /// Whether stored plugin cookies are attached to the request. Search and
+  /// chapter requests send them so clearance cookies (e.g. Cloudflare
+  /// cf_clearance) captured during WebView verification stay valid across
+  /// the whole search → detail → play flow.
   final bool includeCookies;
 }
 

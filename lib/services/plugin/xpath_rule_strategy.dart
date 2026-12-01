@@ -90,9 +90,14 @@ class XPathRuleStrategy {
         kind: XPathRuleFormatKind.invalidUrl,
       );
     }
-    // XPath chapter requests historically go out without stored cookies;
-    // only search requests attach them.
-    return PreparedRuleRequest(method: 'GET', url: url);
+    // Chapter (detail) pages sit behind the same anti-crawler gates as the
+    // search page, so stored clearance cookies (e.g. Cloudflare cf_clearance
+    // captured during WebView verification) are attached here too.
+    return PreparedRuleRequest(
+      method: 'GET',
+      url: url,
+      includeCookies: true,
+    );
   }
 
   RuleSearchParseResult parseSearch(

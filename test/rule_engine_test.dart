@@ -178,6 +178,28 @@ void main() {
     );
   });
 
+  test('search and chapter requests both attach stored cookies', () async {
+    final executor = _FakeExecutor([xpathResponse, xpathResponse]);
+    final engine = RuleEngine(
+      requestExecutor: executor,
+      logFailures: false,
+    );
+    final config = _config(
+      searchMode: RuleMode.xpath,
+      chapterMode: RuleMode.xpath,
+    );
+
+    final search = await engine.search(config, 'test keyword');
+    await engine.queryChapters(config, search.response.data.first.src);
+
+    expect(executor.requests, hasLength(2));
+    // Clearance cookies (e.g. Cloudflare cf_clearance) captured during
+    // WebView verification must ride along on both the search request and
+    // the detail/chapter request, or the detail page would 403.
+    expect(executor.requests[0].includeCookies, isTrue);
+    expect(executor.requests[1].includeCookies, isTrue);
+  });
+
   test('wraps request failures in a search error', () async {
     final engine = RuleEngine(
       requestExecutor: _FakeExecutor(

@@ -1,16 +1,27 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:kazumi/bean/card/media_card.dart';
+import 'package:kazumi/modules/media/media_item.dart';
+import 'package:kazumi/pages/info/source_sheet.dart';
+import 'package:kazumi/plugins/plugins.dart';
 import 'package:kazumi/plugins/plugins_controller.dart';
+import 'package:kazumi/services/logging/logger.dart';
 import 'package:kazumi/services/media/media_deduplicator.dart';
 import 'package:kazumi/services/media/media_search_service.dart';
 import 'package:kazumi/services/media/plugin_rule_extension.dart';
+import 'package:kazumi/services/plugin/rule_engine_models.dart'
+    show CaptchaRequiredException, NoResultException;
 
 /// Universal media search page — concurrent multi-rule search with
 /// deduplication.
 ///
 /// Replaces the Bangumi-centric SearchPage. Searches all installed rules
 /// via [MediaSearchService] and shows deduplicated results.
+///
+/// Rules whose response is an anti-crawler challenge (e.g. Cloudflare)
+/// surface an inline verify action. Verification runs in a WebView via
+/// [SourceCaptchaFlow]; once it passes, the rule is re-searched and its
+/// items are merged into the results (first-seen order preserved).
 class MediaSearchPage extends StatefulWidget {
   const MediaSearchPage({super.key, this.initialKeyword});
 
@@ -21,12 +32,18 @@ class MediaSearchPage extends StatefulWidget {
 }
 
 class _MediaSearchPageState extends State<MediaSearchPage> {
+  static const _deduplicator = MediaDeduplicator();
+
   late final TextEditingController _searchController;
   late final MediaSearchService _searchService;
   late final PluginsController _pluginsController;
+  late final SourceCaptchaFlow _captchaFlow;
 
   List<DeduplicatedMediaItem> _results = [];
+  List<MediaItem> _allItems = [];
   Map<String, MediaSearchStatus> _statusByRule = {};
+  Map<String, Plugin> _pluginsByRuleId = {};
+  String _lastKeyword = '';
   bool _isSearching = false;
   bool _hasSearched = false;
 
@@ -36,6 +53,10 @@ class _MediaSearchPageState extends State<MediaSearchPage> {
     _searchController = TextEditingController(text: widget.initialKeyword);
     _searchService = inject<MediaSearchService>();
     _pluginsController = inject<PluginsController>();
+    _captchaFlow = SourceCaptchaFlow(
+      onVerified: _onCaptchaVerified,
+      onCancelled: _onCaptchaCancelled,
+    );
 
     if (widget.initialKeyword != null && widget.initialKeyword!.isNotEmpty) {
       _performSearch(widget.initialKeyword!);
@@ -44,6 +65,7 @@ class _MediaSearchPageState extends State<MediaSearchPage> {
 
   @override
   void dispose() {
+    _captchaFlow.dispose();
     _searchService.cancel();
     _searchController.dispose();
     super.dispose();
@@ -51,28 +73,75 @@ class _MediaSearchPageState extends State<MediaSearchPage> {
 
   void _performSearch(String keyword) {
     if (keyword.trim().isEmpty) return;
+    _lastKeyword = keyword;
+
+    final plugins =
+        _pluginsController.pluginList.where((p) => p.enabled).toList();
+    final rules = plugins.map((p) => p.toMediaRule()).toList();
+    _pluginsByRuleId = {
+      for (var i = 0; i < plugins.length; i++) rules[i].id: plugins[i],
+    };
 
     setState(() {
       _isSearching = true;
       _hasSearched = true;
       _results = [];
+      _allItems = [];
       _statusByRule = {};
     });
-
-    final rules = _pluginsController.pluginList
-        .where((p) => p.enabled)
-        .map((p) => p.toMediaRule())
-        .toList();
 
     _searchService.searchAll(rules, keyword).then((response) {
       if (mounted) {
         setState(() {
+          _allItems = response.allItems.toList();
           _results = response.results;
           _statusByRule = response.statusByRule;
           _isSearching = false;
         });
       }
     });
+  }
+
+  void _onCaptchaVerified(Plugin plugin, String pageHtml) {
+    _captchaFlow.showSuccess(
+      plugin.name,
+      onComplete: () => _reSearchRule(plugin),
+    );
+  }
+
+  void _onCaptchaCancelled(Plugin plugin) {
+    // Status stays captcha; the banner remains available for another try.
+  }
+
+  /// Re-searches [plugin] after its captcha verification succeeded and
+  /// merges the new items into the results, preserving first-seen order.
+  Future<void> _reSearchRule(Plugin plugin) async {
+    final rule = plugin.toMediaRule();
+    try {
+      final result = await _searchService.search(rule, _lastKeyword);
+      if (!mounted) return;
+      setState(() {
+        _allItems = [..._allItems, ...result.items];
+        _results = _deduplicator.deduplicate(_allItems);
+        _statusByRule[rule.id] = result.items.isEmpty
+            ? MediaSearchStatus.noResult
+            : MediaSearchStatus.success;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      KazumiLogger()
+          .w('MediaSearchPage: re-search failed for ${rule.id}', error: error);
+      setState(() {
+        if (error is CaptchaRequiredException) {
+          // Verification did not stick; keep the captcha status so the
+          // banner stays available for another attempt.
+        } else if (error is NoResultException) {
+          _statusByRule[rule.id] = MediaSearchStatus.noResult;
+        } else {
+          _statusByRule[rule.id] = MediaSearchStatus.error;
+        }
+      });
+    }
   }
 
   void _navigateToDetail(DeduplicatedMediaItem item) {
@@ -132,22 +201,31 @@ class _MediaSearchPageState extends State<MediaSearchPage> {
     }
 
     if (_results.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.sentiment_dissatisfied, size: 64, color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.3)),
-            const SizedBox(height: 16),
-            Text('未找到结果', style: theme.textTheme.bodyLarge?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            )),
-          ],
-        ),
+      return Column(
+        children: [
+          _buildCaptchaBanner(theme),
+          _buildStatusBar(theme),
+          Expanded(
+            child: Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.sentiment_dissatisfied, size: 64, color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.3)),
+                  const SizedBox(height: 16),
+                  Text('未找到结果', style: theme.textTheme.bodyLarge?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  )),
+                ],
+              ),
+            ),
+          ),
+        ],
       );
     }
 
     return Column(
       children: [
+        _buildCaptchaBanner(theme),
         _buildStatusBar(theme),
         Expanded(
           child: GridView.builder(
@@ -166,6 +244,70 @@ class _MediaSearchPageState extends State<MediaSearchPage> {
               );
             },
           ),
+        ),
+      ],
+    );
+  }
+
+  List<String> get _captchaRuleIds => _statusByRule.entries
+      .where((entry) => entry.value == MediaSearchStatus.captcha)
+      .map((entry) => entry.key)
+      .toList();
+
+  /// Inline banner listing rules whose search hit an anti-crawler challenge,
+  /// each with a verify action that opens the WebView verification flow.
+  Widget _buildCaptchaBanner(ThemeData theme) {
+    final ruleIds = _captchaRuleIds;
+    if (ruleIds.isEmpty) return const SizedBox.shrink();
+    final colors = theme.colorScheme;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+      decoration: BoxDecoration(
+        color: colors.secondaryContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.verified_user_outlined,
+                  size: 18, color: colors.onSecondaryContainer),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '以下来源需要完成人机验证后才能搜索',
+                  style: theme.textTheme.labelLarge
+                      ?.copyWith(color: colors.onSecondaryContainer),
+                ),
+              ),
+            ],
+          ),
+          for (final ruleId in ruleIds)
+            _buildCaptchaRuleRow(theme, ruleId),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCaptchaRuleRow(ThemeData theme, String ruleId) {
+    final plugin = _pluginsByRuleId[ruleId];
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            plugin?.name ?? ruleId,
+            style: theme.textTheme.bodyMedium,
+          ),
+        ),
+        TextButton.icon(
+          onPressed: plugin == null
+              ? null
+              : () => _captchaFlow.start(plugin, _lastKeyword),
+          icon: const Icon(Icons.verified_outlined, size: 18),
+          label: const Text('验证'),
         ),
       ],
     );

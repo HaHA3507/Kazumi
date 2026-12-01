@@ -1,7 +1,12 @@
 part of 'source_sheet.dart';
 
-class _SourceCaptchaFlow {
-  _SourceCaptchaFlow({required this.onVerified, required this.onCancelled});
+/// Reusable captcha verification flow.
+///
+/// Drives [CaptchaVerificationService] through the rule's anti-crawler
+/// config (image captcha / auto click / custom script), showing its own
+/// dialogs. Used by [SourceSheet] and the universal media search page.
+class SourceCaptchaFlow {
+  SourceCaptchaFlow({required this.onVerified, required this.onCancelled});
 
   final void Function(Plugin plugin, String pageHtml) onVerified;
   final void Function(Plugin plugin) onCancelled;

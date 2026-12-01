@@ -48,7 +48,7 @@ class _SourceSheetState extends State<SourceSheet> with KazumiDialogOwner {
 
   late final String _keyword;
   late final PluginSearchService _searchService;
-  late final _SourceCaptchaFlow _captchaFlow;
+  late final SourceCaptchaFlow _captchaFlow;
 
   @override
   void initState() {
@@ -59,7 +59,7 @@ class _SourceSheetState extends State<SourceSheet> with KazumiDialogOwner {
       infoController: widget.infoController,
       pluginsController: _pluginsController,
     );
-    _captchaFlow = _SourceCaptchaFlow(
+    _captchaFlow = SourceCaptchaFlow(
       onVerified: _showVerifiedResult,
       onCancelled: (plugin) => _retry(plugin.name),
     );
