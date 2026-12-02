@@ -1,8 +1,8 @@
 /// 集数源站 URL 归一化。
 ///
-/// 把插件抓取到的原始 `href`（可能是相对路径、缺协议、带尾斜杠或多余噪声）
-/// 转换为一个稳定一致的绝对 URL，使"同一集"在播放、下载、历史回填等不同入口
-/// 始终得到同一个字符串，可作为身份匹配的主键（`pageUrl`）。
+/// 把插件抓取到的原始 `href`（可能是相对路径、缺协议）转换为一个稳定一致的
+/// 绝对 URL，使"同一集"在播放、下载、历史回填等不同入口始终得到同一个
+/// 字符串，可作为身份匹配的主键（`pageUrl`）。
 ///
 /// 归一化规则：
 /// - 去除首尾空白；空输入返回空串（调用方据此判断"无 URL"）。
@@ -11,7 +11,8 @@
 ///   声明的协议，避免同一集因 `http`/`https` 混用产生两个 key；跨站或端口
 ///   不同的 URL 保持原协议不动——规则站点可能仅支持 http（如自建反代），
 ///   改写协议会导致无法访问。
-/// - 去除 path 多余尾斜杠（根路径 `/` 保留）。
+/// - path 原样保留（含尾斜杠）：站点 href 自身的形式就是服务器认定的可用
+///   形式，目录式 URL（如 `/videos/<slug>/`）剥掉尾斜杠会被不少站点 404。
 /// - 去除空 query。
 /// - 幂等：`normalizeEpisodeUrl(b, normalizeEpisodeUrl(b, x))` 等于
 ///   `normalizeEpisodeUrl(b, x)`。
@@ -55,12 +56,6 @@ String normalizeEpisodeUrl(String baseUrl, String raw) {
     resolved = resolved.replace(scheme: baseUri.scheme);
   }
 
-  // 去除 path 尾斜杠（根路径除外）。
-  String path = resolved.path;
-  while (path.length > 1 && path.endsWith('/')) {
-    path = path.substring(0, path.length - 1);
-  }
-
   final bool hasQuery = resolved.hasQuery && resolved.query.isNotEmpty;
   final bool hasFragment =
       resolved.hasFragment && resolved.fragment.isNotEmpty;
@@ -69,7 +64,7 @@ String normalizeEpisodeUrl(String baseUrl, String raw) {
     scheme: resolved.scheme,
     host: resolved.host,
     port: resolved.hasPort ? resolved.port : null,
-    path: path,
+    path: resolved.path,
     query: hasQuery ? resolved.query : null,
     fragment: hasFragment ? resolved.fragment : null,
   );

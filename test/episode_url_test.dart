@@ -91,14 +91,23 @@ void main() {
       );
     });
 
-    test('去除多余尾斜杠', () {
+    test('保留 path 尾斜杠（目录式 URL）', () {
       expect(
         normalizeEpisodeUrl(baseUrl, '/play/123/'),
-        'https://www.example.com/play/123',
+        'https://www.example.com/play/123/',
+      );
+    });
+
+    test('目录式 URL 原样保留（jable 形态回归）', () {
+      // jable.tv 的视频页是目录式 URL；剥掉尾斜杠会被源站 404。
+      expect(
+        normalizeEpisodeUrl(
+            'https://jable.tv/', 'https://jable.tv/videos/meyd-681nggn/'),
+        'https://jable.tv/videos/meyd-681nggn/',
       );
       expect(
-        normalizeEpisodeUrl(baseUrl, 'https://www.example.com/play/123///'),
-        'https://www.example.com/play/123',
+        normalizeEpisodeUrl('https://jable.tv/', '/videos/meyd-681nggn/'),
+        'https://jable.tv/videos/meyd-681nggn/',
       );
     });
 
