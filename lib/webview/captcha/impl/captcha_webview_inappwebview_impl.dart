@@ -356,12 +356,59 @@ if (!_checkForCaptcha()) {
     } catch (_) {}
     await webviewController
         ?.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
-    // The widget takes over the headless WebView's native view; scripts,
-    // JS bridges and the webview channel all survive the handover.
+    // The widget takes over the headless WebView's native view. Scripts and
+    // the native JS bridge survive the handover, but the webview method
+    // channel is re-bound to a fresh controller created by the widget
+    // (same channel id, last-registered handler wins). JavaScript handlers
+    // are pure Dart-side storage on the controller instance, so they must be
+    // re-registered on the new controller — done in onWebViewCreated below.
     _interactiveWidget = PlatformInAppWebViewWidget(
-      PlatformInAppWebViewWidgetCreationParams(headlessWebView: headless),
+      PlatformInAppWebViewWidgetCreationParams(
+        headlessWebView: headless,
+        onWebViewCreated: (controller) {
+          webviewController = controller;
+          _handlersRegistered = false;
+          _registerHandlers();
+          logEventController.add(
+              '[Captcha WebView] Interactive controller adopted after takeover');
+          unawaited(_reconfirmChallengeCleared());
+        },
+        onLoadStop: (controller, url) {
+          if (buttonWasClicked && !captchaDisappearedController.isClosed) {
+            KazumiLogger().i(
+                '[Captcha WebView] Button click → page navigated, verification done');
+            buttonWasClicked = false;
+            captchaDisappearedController.add(null);
+          }
+        },
+      ),
     );
     return true;
+  }
+
+  /// Race cover after the interactive takeover: the built-in/custom script
+  /// may have fired done() while the webview channel was still owned by the
+  /// (now orphaned) headless controller, so the event was dropped. If the
+  /// page is already past the challenge, re-deliver the completion signal.
+  Future<void> _reconfirmChallengeCleared() async {
+    try {
+      await webviewController?.evaluateJavascript(source: '''
+(function() {
+  if (window.KazumiCaptcha
+      && document.readyState !== 'loading'
+      && document.title.indexOf('Just a moment') === -1
+      && !window._cf_chl_opt
+      && !document.querySelector('#challenge-error-text')) {
+    window.KazumiCaptcha.done();
+    return true;
+  }
+  return false;
+})();
+''');
+    } catch (error) {
+      KazumiLogger()
+          .d('[Captcha WebView] Challenge reconfirm failed: $error');
+    }
   }
 
   @override
