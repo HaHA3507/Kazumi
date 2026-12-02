@@ -1,14 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:kazumi/bean/card/media_card.dart';
+import 'package:kazumi/bean/dialog/dialog_helper.dart';
 import 'package:kazumi/modules/media/media_item.dart';
+import 'package:kazumi/modules/media/media_rule.dart';
 import 'package:kazumi/pages/info/source_sheet.dart';
 import 'package:kazumi/plugins/plugins.dart';
 import 'package:kazumi/plugins/plugins_controller.dart';
 import 'package:kazumi/services/logging/logger.dart';
 import 'package:kazumi/services/media/media_deduplicator.dart';
+import 'package:kazumi/services/media/media_rule_engine.dart';
 import 'package:kazumi/services/media/media_search_service.dart';
 import 'package:kazumi/services/media/plugin_rule_extension.dart';
+import 'package:kazumi/services/plugin/plugin_cookie_manager.dart';
 import 'package:kazumi/services/plugin/rule_engine_models.dart'
     show CaptchaRequiredException, NoResultException;
 
@@ -36,6 +40,7 @@ class _MediaSearchPageState extends State<MediaSearchPage> {
 
   late final TextEditingController _searchController;
   late final MediaSearchService _searchService;
+  late final MediaRuleEngine _ruleEngine;
   late final PluginsController _pluginsController;
   late final SourceCaptchaFlow _captchaFlow;
 
@@ -52,6 +57,7 @@ class _MediaSearchPageState extends State<MediaSearchPage> {
     super.initState();
     _searchController = TextEditingController(text: widget.initialKeyword);
     _searchService = inject<MediaSearchService>();
+    _ruleEngine = inject<MediaRuleEngine>();
     _pluginsController = inject<PluginsController>();
     _captchaFlow = SourceCaptchaFlow(
       onVerified: _onCaptchaVerified,
@@ -103,6 +109,24 @@ class _MediaSearchPageState extends State<MediaSearchPage> {
   }
 
   void _onCaptchaVerified(Plugin plugin, String pageHtml) {
+    if (!mounted) return;
+    // The verification WebView already fetched the search page; parse the
+    // harvested HTML directly (the legacy flow's post-verification path) so
+    // no extra Dio round trip has to pass the challenge again. Fall back to
+    // a Dio re-search when the page does not parse into results.
+    final rule = plugin.toMediaRule();
+    final harvested = _ruleEngine.searchFromHtml(rule, pageHtml);
+    if (harvested != null && harvested.items.isNotEmpty) {
+      final cookieNames =
+          PluginCookieManager.instance.cookieNamesFor(plugin.name);
+      KazumiDialog.showToast(
+        message: cookieNames.isEmpty
+            ? '验证成功 · 未捕获 Cookie'
+            : '验证成功 · Cookie: ${cookieNames.join(", ")}',
+      );
+      _mergeRuleResult(rule, harvested.items);
+      return;
+    }
     _captchaFlow.showSuccess(
       plugin.name,
       onComplete: () => _reSearchRule(plugin),
@@ -113,6 +137,18 @@ class _MediaSearchPageState extends State<MediaSearchPage> {
     // Status stays captcha; the banner remains available for another try.
   }
 
+  /// Merges [items] freshly returned by [rule] into the results, preserving
+  /// first-seen order, and marks the rule's status accordingly.
+  void _mergeRuleResult(MediaRule rule, List<MediaItem> items) {
+    setState(() {
+      _allItems = [..._allItems, ...items];
+      _results = _deduplicator.deduplicate(_allItems);
+      _statusByRule[rule.id] = items.isEmpty
+          ? MediaSearchStatus.noResult
+          : MediaSearchStatus.success;
+    });
+  }
+
   /// Re-searches [plugin] after its captcha verification succeeded and
   /// merges the new items into the results, preserving first-seen order.
   Future<void> _reSearchRule(Plugin plugin) async {
@@ -120,13 +156,7 @@ class _MediaSearchPageState extends State<MediaSearchPage> {
     try {
       final result = await _searchService.search(rule, _lastKeyword);
       if (!mounted) return;
-      setState(() {
-        _allItems = [..._allItems, ...result.items];
-        _results = _deduplicator.deduplicate(_allItems);
-        _statusByRule[rule.id] = result.items.isEmpty
-            ? MediaSearchStatus.noResult
-            : MediaSearchStatus.success;
-      });
+      _mergeRuleResult(rule, result.items);
     } catch (error) {
       if (!mounted) return;
       KazumiLogger()

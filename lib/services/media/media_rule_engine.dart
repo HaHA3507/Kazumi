@@ -82,6 +82,53 @@ class MediaRuleEngine {
     );
   }
 
+  /// Parses HTML harvested from the captcha verification WebView as a
+  /// search result, mirroring the legacy flow's post-verification path: the
+  /// WebView already fetched the search page, so no extra network round trip
+  /// (and no second anti-crawler challenge for the Dio client) is needed.
+  ///
+  /// Returns null when not applicable (API/POST rules) or when the page does
+  /// not parse into results (still a challenge page, redirect page, or empty
+  /// list) — the caller then falls back to a regular re-search.
+  MediaSearchResult? searchFromHtml(MediaRule rule, String html) {
+    final config = MediaRuleExecutionConfig.fromRule(rule);
+    final response = _legacy.tryParseHarvestedSearch(
+      config.toLegacyConfig(),
+      html,
+    );
+    if (response == null) return null;
+
+    final items = <MediaItem>[];
+    for (final searchItem in response.data) {
+      items.add(MediaItem(
+        id: '${rule.id}:${searchItem.src}',
+        title: searchItem.name,
+        sourceId: rule.id,
+        type: rule.type,
+        detailUrl: _resolveDetailUrl(config.baseUrl, searchItem.src),
+      ));
+    }
+    if (items.isNotEmpty) {
+      _enrichItems(
+        items,
+        html,
+        listXPath: config.searchList,
+        nameXPath: config.searchName,
+        resultXPath: config.searchResult,
+        coverXPath: config.searchCoverXPath,
+        descriptionXPath: config.searchDescriptionXPath,
+        yearXPath: config.searchYearXPath,
+        baseUrl: config.baseUrl,
+      );
+    }
+
+    return MediaSearchResult(
+      items: items,
+      diagnostics: const [],
+      rawResponse: html,
+    );
+  }
+
   /// Queries the source's home page for recommended items.
   ///
   /// Requires the rule to carry home-recommendation XPath fields; throws

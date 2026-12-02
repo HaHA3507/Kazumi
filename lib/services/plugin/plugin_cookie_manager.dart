@@ -15,6 +15,7 @@ class PluginCookieManager {
 
   final Map<String, CookieJar> _jars = {};
   final Map<String, String> _userAgents = {};
+  final Map<String, List<String>> _cookieNames = {};
 
   CookieJar _getJar(String pluginName) {
     return _jars.putIfAbsent(pluginName, () => CookieJar());
@@ -26,18 +27,32 @@ class PluginCookieManager {
     if (userAgent != null && userAgent.trim().isNotEmpty) {
       _userAgents[pluginName] = userAgent.trim();
     }
-    if (cookieString.trim().isEmpty) return;
+    if (cookieString.trim().isEmpty) {
+      _cookieNames[pluginName] = const [];
+      return;
+    }
     final uri = Uri.tryParse(pageUrl);
-    if (uri == null) return;
+    if (uri == null) {
+      _cookieNames[pluginName] = const [];
+      return;
+    }
 
     final jar = _getJar(pluginName);
     final cookies = _parseCookieString(cookieString, uri);
+    _cookieNames[pluginName] =
+        cookies.map((c) => c.name).toList(growable: false);
     if (cookies.isEmpty) return;
 
     await jar.saveFromResponse(uri, cookies);
     KazumiLogger().i(
         '[PluginCookieManager] Saved ${cookies.length} cookies for $pluginName');
   }
+
+  /// Names of the cookies captured by the latest WebView harvest for
+  /// [pluginName]; empty when the last harvest captured none. Diagnostic aid
+  /// for verification flows (e.g. spotting a missing cf_clearance).
+  List<String> cookieNamesFor(String pluginName) =>
+      _cookieNames[pluginName] ?? const [];
 
   /// 解析字符串为 [Cookie] 列表
   List<Cookie> _parseCookieString(String raw, Uri uri) {

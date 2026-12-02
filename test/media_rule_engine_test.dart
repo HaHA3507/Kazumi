@@ -249,6 +249,107 @@ void main() {
       expect(result.items.first.sourceId, 'apirule');
     });
 
+    group('searchFromHtml', () {
+      MediaRule xpathRule() => MediaRule(
+            version: '9',
+            id: 'testrule',
+            name: 'TestRule',
+            baseUrl: 'https://example.com/',
+            type: MediaType.video,
+            search: RuleSearch(
+              mode: 'xpath',
+              url: 'https://example.com/search?q=@keyword',
+              itemXPath: RuleSearchItemXPath(
+                itemXPath: '//article[@class="result"]',
+                titleXPath: './/h2/a',
+                detailUrlXPath: './/h2/a/@href',
+              ),
+            ),
+            episodes: RuleEpisodes(
+              mode: 'xpath',
+              groupXPath: '//div[@class="road"]',
+              itemXPath: RuleEpisodesItemXPath(itemXPath: './/a'),
+            ),
+          );
+
+      test('parses harvested search page without a network round trip',
+          () async {
+        final engine = MediaRuleEngine(logFailures: false);
+
+        const harvestedHtml = '''
+<html>
+  <body>
+    <article class="result">
+      <h2><a href="/video/alpha">Alpha</a></h2>
+      <img src="https://cdn.example.com/covers/alpha.jpg">
+    </article>
+    <article class="result">
+      <h2><a href="/video/beta">Beta</a></h2>
+    </article>
+  </body>
+</html>
+''';
+
+        final result = engine.searchFromHtml(xpathRule(), harvestedHtml);
+
+        expect(result, isNotNull);
+        expect(result!.items, hasLength(2));
+        expect(result.items.first.title, 'Alpha');
+        expect(result.items.first.detailUrl,
+            'https://example.com/video/alpha');
+        // Heuristic cover enrichment works on the harvested HTML too.
+        expect(result.items.first.cover,
+            'https://cdn.example.com/covers/alpha.jpg');
+        expect(result.items[1].title, 'Beta');
+      });
+
+      test('returns null for a challenge page', () {
+        final engine = MediaRuleEngine(logFailures: false);
+
+        const challengeHtml = '''
+<html>
+  <head><title>Just a moment...</title></head>
+  <body><div class="main-wrapper"></div></body>
+</html>
+''';
+
+        expect(engine.searchFromHtml(xpathRule(), challengeHtml), isNull);
+      });
+
+      test('returns null for API rules', () {
+        final engine = MediaRuleEngine(logFailures: false);
+
+        final rule = MediaRule(
+          version: '9',
+          id: 'apirule',
+          name: 'ApiRule',
+          baseUrl: 'https://example.com/',
+          search: RuleSearch(
+            mode: 'api',
+            apiConfig: ApiSearchConfig(
+              request: ApiRequestConfig(
+                url: 'https://example.com/api/search',
+                query: {'q': '@keyword'},
+              ),
+              listPath: r'$.data[*]',
+              namePath: r'$.name',
+              sourcePath: r'$.id',
+            ),
+          ),
+          episodes: RuleEpisodes(
+            mode: 'api',
+            apiConfig: ApiChapterConfig(
+              request:
+                  ApiRequestConfig(url: 'https://example.com/api/videos/@source'),
+            ),
+          ),
+        );
+
+        expect(engine.searchFromHtml(rule, '<html><body></body></html>'),
+            isNull);
+      });
+    });
+
     test('queryEpisodes produces MediaEpisodeGroup[] for XPath rule', () async {
       final executor = _FakeExecutor([xpathResponse, xpathResponse]);
       final legacyEngine = RuleEngine(
